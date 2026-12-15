@@ -16,7 +16,9 @@ incluye:
 | Contestar | Abrir el vídeo mientras suena **contesta** la llamada (`/calls/{id}/actions/answer`); cerrarlo **cuelga** |
 | Hablar (audio bidireccional) | El micrófono del iPhone/iPad va por el *backchannel* RTSP del agente (G.711); el agente lo pasa a Speex si el equipo usa Speex |
 | Abrir la puerta | Cerradura dentro del mismo accesorio: el botón aparece en la vista en directo. Durante una llamada abre la placa que llamó |
-| Opcional | Luz de escalera, sensores de contacto de puerta, una cerradura por placa, sensor de movimiento "timbre" |
+| Sensor de movimiento | Enlazado a la cámara: "movimiento" mientras llaman, "sin movimiento" el resto del tiempo |
+| HomeKit Secure Video | Graba cada llamada en iCloud (requiere hub de casa e iCloud+) |
+| Opcional | Luz de escalera, sensores de contacto de puerta, una cerradura por placa |
 
 ## Requisitos
 
@@ -50,8 +52,8 @@ sed -n '/"rtsp"/,/}/p' /home/bticino/cfg/extra/c300x-native-agent/config.json
 Desde la carpeta del plugin (o el `.tgz` generado con `npm pack`):
 
 ```sh
-sudo npm install -g ./homebridge-bticino-c300x-0.1.0.tgz
-# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.1.0.tgz
+sudo npm install -g ./homebridge-bticino-c300x-0.2.0.tgz
+# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.2.0.tgz
 ```
 
 ## 3. Configuración mínima
@@ -128,6 +130,45 @@ dejaría de recibir el timbre (y viceversa). Por eso hay dos modos:
   no se enciende la cámara solo para refrescar la miniatura, para no generar
   tráfico en el bus.
 
+## Sensor de movimiento y HomeKit Secure Video
+
+El accesorio lleva un **sensor de movimiento "Timbre" enlazado a la cámara**:
+
+- Al pulsar la placa pasa a **movimiento detectado**.
+- Vuelve a **sin movimiento** `motionSeconds` después de la última pulsación
+  (30 s por defecto), o antes si la llamada termina (como mínimo 10 s).
+- El resto del tiempo está siempre en **sin movimiento**: no hay falsos avisos.
+
+Con esto, en la app Casa → ajustes de la cámara → **Grabación** puedes elegir
+"Transmitir y permitir grabación". Al llamar al timbre:
+
+1. el plugin se conecta al vídeo de la llamada por la ruta solo-vídeo del
+   agente (`/doorbell-video`). Esa ruta **no contesta** la llamada y el agente
+   la comparte con Home Assistant y con el directo de HomeKit;
+2. lo codifica a H.264 con libx264 (resolución y bitrate que pide el hub) en
+   MP4 fragmentado;
+3. el hub lo guarda en iCloud como un clip del evento.
+
+Limitaciones de la grabación:
+
+- **No hay "pre-buffer"**. La cámara del videoportero solo está encendida
+  durante una llamada, así que el clip empieza en la pulsación, no unos
+  segundos antes.
+- **El clip lleva una pista de audio en silencio**. Antes de contestar, el
+  equipo no envía audio de la calle, y la ruta que comparte la llamada es solo
+  de vídeo.
+- La codificación gasta CPU en la máquina de Homebridge mientras dura el
+  evento (unos 30 s por llamada). En una Raspberry Pi puedes usar
+  `"recordingEncoder": "h264_v4l2m2m"`.
+- Si después de actualizar no aparece la opción de grabación, quita el
+  accesorio de la app Casa y vuelve a añadirlo.
+
+Al abrir el directo mientras suena, el plugin ahora **contesta primero y
+luego se conecta** al audio. Mientras la llamada no está contestada, el
+agente solo comparte el vídeo con clientes sin audio (como la grabación).
+Con `"answerOnStream": false` el directo durante la llamada es solo vídeo y
+no la contesta.
+
 ## Opciones
 
 | Opción | Por defecto | Descripción |
@@ -144,7 +185,10 @@ dejaría de recibir el timbre (y viceversa). Por eso hay dos modos:
 | `pollIntervalMs` | 300 | Intervalo del sondeo |
 | `stairLight` | false | Interruptor momentáneo de luz de escalera |
 | `doorContacts` | true | Sensor de contacto si la placa informa de la puerta |
-| `ringMotionSensor` | false | Sensor de movimiento que se activa 20 s al llamar |
+| `motionSensor` | true | Sensor de movimiento del timbre enlazado a la cámara |
+| `motionSeconds` | 30 | Segundos de "movimiento" tras cada pulsación |
+| `recording` | true | HomeKit Secure Video |
+| `recordingEncoder` | `libx264` | `libx264` o `h264_v4l2m2m` |
 | `videoCodec` | `copy` | `copy`, `libx264` o `h264_v4l2m2m` |
 | `audioCodec` | `AAC-ELD` | `AAC-ELD` u `OPUS` |
 | `videoProcessor` | ffmpeg-for-homebridge | Ruta a otro FFmpeg |
@@ -184,7 +228,9 @@ misma conexión, que es lo que el agente exige para el talkback.
 ## Pruebas
 
 `npm test` arranca un agente simulado (API + RTSP con vídeo y audio de prueba)
-y comprueba: detección del timbre en < 600 ms, aprendizaje de la placa 21,
+y comprueba: grabación HKSV de una llamada (MP4 fragmentado válido, 1280x720,
+con AAC) mientras se abre el directo, el sensor de movimiento (enlazado, en
+reposo sin movimiento, se apaga al acabar), detección del timbre en < 600 ms, aprendizaje de la placa 21,
 foto del timbre, vista durante la llamada (contestar, vídeo descifrable por un
 receptor SRTP, audio hacia HomeKit, voz hacia la placa en PCMU, colgar), vista
 bajo demanda a la placa 21, y apertura de puerta con y sin llamada. Con

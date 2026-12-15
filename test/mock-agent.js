@@ -18,6 +18,12 @@ const SDP = [
   'm=audio 0 RTP/AVP 8 0', 'a=rtpmap:8 PCMA/8000', 'a=rtpmap:0 PCMU/8000', 'a=control:streamid=2', 'a=sendonly',
 ].join('\r\n') + '\r\n';
 
+const SDP_VIDEO = [
+  'v=0', 'o=- 0 0 IN IP4 127.0.0.1', 's=BTicino Doorbell', 'c=IN IP4 0.0.0.0', 't=0 0',
+  'm=video 0 RTP/AVP 96', 'a=rtpmap:96 H264/90000', 'a=fmtp:96 profile-level-id=42801F;packetization-mode=1',
+  'a=control:streamid=1',
+].join('\r\n') + '\r\n';
+
 class MockAgent extends EventEmitter {
   constructor({ ffmpeg, token = 'secret-token' }) {
     super();
@@ -32,6 +38,8 @@ class MockAgent extends EventEmitter {
       { id: '21', where: '21', action_where: '21', lock_where: '21', name: null, source: 'seen', unit_stream_supported: true, on_demand_supported: true, default: false, video: true, door: { state: 'closed', age_ms: 1000 } },
     ];
     this.rtspClients = new Set();
+    this.rtspState = new Map(); // socket -> client
+    this.refusals = [];
   }
 
   async start() {
@@ -164,8 +172,10 @@ class MockAgent extends EventEmitter {
   onRtsp(socket) {
     this.rtspClients.add(socket);
     const client = { socket, channels: {}, backchannel: null, buffer: Buffer.alloc(0) };
+    this.rtspState.set(socket, client);
     socket.on('close', () => {
       this.rtspClients.delete(socket);
+      this.rtspState.delete(socket);
       if (this.rtspClients.size === 0) {
         this.stopSources();
       }
@@ -209,7 +219,23 @@ class MockAgent extends EventEmitter {
     };
     this.emit('rtsp', { method, uri });
     if (method === 'DESCRIBE') {
-      return reply(200, `Content-Type: application/sdp\r\nContent-Base: ${uri}/\r\n`, SDP);
+      const videoOnly = uri.includes('/doorbell-video');
+      client.path = videoOnly ? 'video' : 'audio';
+      // The agent's sharing rule while a call runs (ring_preview_sharing /
+      // ring_answer_stream_sharing): a second client is admitted video-only
+      // while the call is unanswered, with audio once it was answered.
+      const others = [...this.rtspState.values()].filter((c) => c !== client && c.path);
+      const ring = this.calls.find((c) => c.kind === 'ring' && (c.state === 'ringing' || c.state === 'answered'));
+      if (others.length && ring) {
+        const answered = ring.state === 'answered' && ring.answered_by === 'ha';
+        if ((videoOnly && answered) || (!videoOnly && !answered)) {
+          this.refusals.push(uri);
+          client.socket.write(`RTSP/1.0 453 Not Enough Bandwidth\r\nCSeq: ${cseq}\r\nX-C300X-Refusal: incompatible_path\r\n\r\n`);
+          client.path = null;
+          return undefined;
+        }
+      }
+      return reply(200, `Content-Type: application/sdp\r\nContent-Base: ${uri}/\r\n`, videoOnly ? SDP_VIDEO : SDP);
     }
     if (method === 'SETUP') {
       const ch = Number((/interleaved=(\d+)/.exec(headers.transport) || [])[1]);
@@ -220,7 +246,7 @@ class MockAgent extends EventEmitter {
     }
     if (method === 'PLAY') {
       reply(200, 'Session: abc123\r\n');
-      this.playing = client;
+      client.playing = true;
       this.startSources();
       return undefined;
     }
@@ -239,10 +265,9 @@ class MockAgent extends EventEmitter {
     await new Promise((r) => v.bind(0, '127.0.0.1', r));
     await new Promise((r) => a.bind(0, '127.0.0.1', r));
     const forward = (kind) => (msg) => {
-      for (const s of this.rtspClients) {
-        // Only the playing client in this mock.
-        const c = this.playing;
-        if (!c || c.socket !== s) continue;
+      for (const c of this.rtspState.values()) {
+        const s = c.socket;
+        if (!c.playing) continue;
         const ch = c.channels[kind];
         if (ch === undefined) continue;
         const h = Buffer.alloc(4);

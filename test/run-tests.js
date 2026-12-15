@@ -15,6 +15,7 @@ const { MockAgent } = require('./mock-agent');
 const { parseSdp } = require('../src/rtsp-client');
 const { AgentEvents } = require('../src/events');
 const { BticinoC300XPlatform } = require('../src/platform');
+const { Mp4Splitter } = require('../src/recording-delegate');
 
 const FFMPEG = require('ffmpeg-for-homebridge');
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -97,6 +98,27 @@ async function main() {
     assert.strictEqual(rang, 1);
   });
 
+  await test('Mp4Splitter: init segment, then moof+mdat fragments', async () => {
+    const mp4 = await new Promise((resolve) => {
+      const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10', '-t', '3',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '10', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1']);
+      const out = [];
+      p.stdout.on('data', (c) => out.push(c));
+      p.on('close', () => resolve(Buffer.concat(out)));
+    });
+    let init = null;
+    const frags = [];
+    const sp = new Mp4Splitter((b) => { init = b; }, (b) => frags.push(b));
+    for (let i = 0; i < mp4.length; i += 777) sp.push(mp4.subarray(i, i + 777));
+    assert.strictEqual(init.toString('ascii', 4, 8), 'ftyp');
+    assert.ok(init.includes(Buffer.from('moov')));
+    assert.ok(frags.length >= 3, `fragments: ${frags.length}`);
+    assert.ok(frags.every((f) => f.toString('ascii', 4, 8) === 'moof'));
+    // Everything but the closing 'mfra' index, which HomeKit does not use.
+    const mfra = mp4.lastIndexOf(Buffer.from('mfra')) - 4;
+    assert.strictEqual(init.length + frags.reduce((a, f) => a + f.length, 0), mfra);
+  });
+
   console.log('Integration tests against a mock agent');
   const mock = new MockAgent({ ffmpeg: FFMPEG });
   await mock.start();
@@ -121,6 +143,8 @@ async function main() {
     exposeAllUnits: true,
     pollIntervalMs: 200,
     unlockResetSeconds: 1,
+    motionSeconds: 10,
+    recordingTailSeconds: 1,
   }, api);
   await platform.start();
   const accessory = published[0];
@@ -240,7 +264,7 @@ async function main() {
     assert.ok(audioPackets > 20, 'no audio towards HomeKit');
     assert.ok(talkPackets > 50 && pcmu > 50, 'no talk audio towards the door');
     if (expectAnswer) {
-      assert.ok(mock.requests.some((r) => r.url === '/api/v1/calls/call-1/actions/answer'), 'call was not answered');
+      assert.ok(mock.requests.some((r) => /^\/api\/v1\/calls\/[^/]+\/actions\/answer$/.test(r.url)), 'call was not answered');
     }
   }
 
@@ -286,6 +310,88 @@ async function main() {
     assert.strictEqual(lock.getCharacteristic(hap.Characteristic.LockCurrentState).value, hap.Characteristic.LockCurrentState.SECURED);
   });
 
+  await test('motion sensor is linked to the camera recording and idle at rest', async () => {
+    const motion = accessory.services.find((s) => s.UUID === hap.Service.MotionSensor.UUID);
+    // The rings of the earlier tests keep "motion" for 10 s after their press.
+    await waitFor(() => motion.getCharacteristic(hap.Characteristic.MotionDetected).value === false, 12000, 'no motion');
+    const rec = accessory.services.find((s) => s.UUID === hap.Service.CameraEventRecordingManagement.UUID);
+    assert.ok(motion, 'no motion sensor');
+    assert.ok(rec, 'no HomeKit Secure Video service');
+    assert.ok(rec.linkedServices.includes(motion), 'motion sensor not linked to the recording service');
+    assert.strictEqual(motion.getCharacteristic(hap.Characteristic.MotionDetected).value, false);
+  });
+
+  await test('HomeKit Secure Video: a ring records an fMP4 clip while a live view answers the call', async () => {
+    const motion = accessory.services.find((s) => s.UUID === hap.Service.MotionSensor.UUID);
+    const rd = platform.recordingDelegate;
+    rd.updateRecordingActive(true);
+    rd.updateRecordingConfiguration({
+      prebufferLength: 4000,
+      eventTriggerTypes: [1, 2],
+      mediaContainerConfiguration: { type: 0, fragmentLength: 4000 },
+      videoCodec: { type: 0, parameters: { profile: hap.H264Profile.MAIN, level: hap.H264Level.LEVEL3_1, bitRate: 800, iFrameInterval: 4000 }, resolution: [1280, 720, 24] },
+      audioCodec: { type: hap.AudioRecordingCodecType.AAC_LC, audioChannels: 1, bitrate: 32, samplerate: hap.AudioRecordingSamplerate.KHZ_32 },
+    });
+    mock.refusals = [];
+    const pressedAt = Date.now();
+    mock.ring('call-3', '21');
+    await waitFor(() => platform.ring && platform.ring.callId === 'call-3', 2000, 'ring 3');
+    assert.strictEqual(motion.getCharacteristic(hap.Characteristic.MotionDetected).value, true);
+    // The home hub asks for the recording right after the event.
+    const packets = [];
+    const reader = (async () => {
+      for await (const p of rd.handleRecordingStreamRequest(1)) packets.push(p);
+    })();
+    await delay(2500);
+    // Someone opens the live view while the recording runs: answer, then /doorbell.
+    await runStream('ring + recording', true);
+    assert.deepStrictEqual(mock.refusals, [], 'the agent refused a connection');
+    mock.endCall('call-3');
+    await reader;
+    const motionOffAfter = Date.now() - pressedAt;
+    assert.strictEqual(motion.getCharacteristic(hap.Characteristic.MotionDetected).value, false);
+    assert.ok(motionOffAfter >= 10000, `motion ended after ${motionOffAfter} ms`);
+    assert.ok(packets.length >= 3, `packets: ${packets.length}`);
+    assert.strictEqual(packets[0].data.toString('ascii', 4, 8), 'ftyp');
+    assert.ok(packets.slice(1).every((p) => p.data.toString('ascii', 4, 8) === 'moof'));
+    assert.ok(packets[packets.length - 1].isLast && packets.slice(0, -1).every((p) => !p.isLast), 'isLast only on the last packet');
+    const file = path.join(storage, 'clip.mp4');
+    fs.writeFileSync(file, Buffer.concat(packets.map((p) => p.data)));
+    const probe = await new Promise((resolve) => {
+      const p = spawn(FFMPEG, ['-hide_banner', '-i', file, '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] });
+      let e = '';
+      p.stderr.on('data', (c) => { e += c; });
+      p.on('close', (code) => resolve({ code, e }));
+    });
+    const seconds = (() => { const m = /time=(\d+):(\d+):([\d.]+)/g; let last; let x; while ((x = m.exec(probe.e))) last = x; return last ? Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]) : 0; })();
+    console.log(`       clip: ${packets.length} packets, ${Math.round(fs.statSync(file).size / 1024)} KiB, ${seconds.toFixed(1)} s`);
+    assert.strictEqual(probe.code, 0, probe.e.slice(-800));
+    assert.ok(/Video: h264.*1280x720/.test(probe.e), probe.e.slice(-800));
+    assert.ok(/Audio: aac/.test(probe.e), 'no AAC audio track');
+    assert.ok(seconds >= 8, `clip of ${seconds} s`);
+  });
+
+  await test('live view while ringing without answering uses the shared video-only path', async () => {
+    platform.answerOnStream = false;
+    mock.requests = [];
+    mock.ring('call-4', '21');
+    await waitFor(() => platform.ring && platform.ring.callId === 'call-4', 2000, 'ring 4');
+    const rtspUris = [];
+    const onRtsp = (e) => rtspUris.push(e.uri);
+    mock.on('rtsp', onRtsp);
+    await runStream('preview', false).catch((err) => {
+      // Video only: no audio to HomeKit and no talk is expected here.
+      if (!/no audio towards HomeKit|no talk audio/.test(err.message)) throw err;
+    });
+    mock.removeListener('rtsp', onRtsp);
+    platform.answerOnStream = true;
+    assert.ok(rtspUris.some((u) => u.includes('/doorbell-video')), JSON.stringify(rtspUris));
+    assert.ok(!mock.requests.some((r) => /actions\/answer$/.test(r.url)), 'the call must not be answered');
+    mock.endCall('call-4');
+    await delay(500);
+  });
+
+  platform.recordingDelegate.shutdown();
   platform.events.stop();
   platform.delegate.shutdown();
   mock.stop();

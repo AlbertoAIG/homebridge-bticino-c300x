@@ -6,70 +6,320 @@
   "schema": {
     "type": "object",
     "properties": {
-      "name": { "title": "Nombre", "type": "string", "default": "Videoportero", "required": true },
-      "host": { "title": "IP del C300X", "type": "string", "required": true, "format": "hostname", "placeholder": "192.168.1.50" },
-      "token": { "title": "Token de la API del agente", "type": "string", "required": true, "description": "api.token de /home/bticino/cfg/extra/c300x-native-agent/config.json en el videoportero." },
-      "apiPort": { "title": "Puerto de la API", "type": "integer", "default": 8091 },
-      "rtspPort": { "title": "Puerto RTSP", "type": "integer", "default": 6554 },
-      "rtspUsername": { "title": "Usuario RTSP (si está configurado)", "type": "string" },
-      "rtspPassword": { "title": "Contraseña RTSP (si está configurada)", "type": "string" },
-      "unit": { "title": "Placa exterior (vacío = automático)", "type": "string", "placeholder": "21", "description": "Normalmente vacío: se usa la única placa, la que llamó la última vez, o la predeterminada del equipo." },
-      "doorName": { "title": "Nombre de la cerradura", "type": "string", "default": "Puerta" },
-      "exposeAllUnits": { "title": "Una cerradura por cada placa exterior", "type": "boolean", "default": false },
-      "unlockResetSeconds": { "title": "Segundos hasta mostrar la puerta cerrada otra vez", "type": "integer", "default": 5, "minimum": 1, "maximum": 60 },
-      "answerOnStream": { "title": "Abrir el vídeo mientras suena = contestar la llamada", "type": "boolean", "default": true },
-      "hangupOnStreamEnd": { "title": "Cerrar el vídeo = colgar", "type": "boolean", "default": true },
-      "twoWayAudio": { "title": "Audio bidireccional (hablar)", "type": "boolean", "default": true },
-      "talkGain": { "title": "Ganancia de tu voz hacia la calle", "type": "number", "default": 1, "minimum": 0.1, "maximum": 8 },
+      "name": {
+        "title": "Nombre",
+        "type": "string",
+        "default": "Videoportero",
+        "required": true
+      },
+      "host": {
+        "title": "IP del C300X",
+        "type": "string",
+        "required": true,
+        "format": "hostname",
+        "placeholder": "192.168.1.50"
+      },
+      "token": {
+        "title": "Token de la API del agente",
+        "type": "string",
+        "required": true,
+        "description": "api.token de /home/bticino/cfg/extra/c300x-native-agent/config.json en el videoportero."
+      },
+      "apiPort": {
+        "title": "Puerto de la API",
+        "type": "integer",
+        "default": 8091
+      },
+      "rtspPort": {
+        "title": "Puerto RTSP",
+        "type": "integer",
+        "default": 6554
+      },
+      "rtspUsername": {
+        "title": "Usuario RTSP (si está configurado)",
+        "type": "string"
+      },
+      "rtspPassword": {
+        "title": "Contraseña RTSP (si está configurada)",
+        "type": "string"
+      },
+      "unit": {
+        "title": "Placa exterior (vacío = automático)",
+        "type": "string",
+        "placeholder": "21",
+        "description": "Normalmente vacío: se usa la única placa, la que llamó la última vez, o la predeterminada del equipo."
+      },
+      "doorName": {
+        "title": "Nombre de la cerradura",
+        "type": "string",
+        "default": "Puerta"
+      },
+      "exposeAllUnits": {
+        "title": "Una cerradura por cada placa exterior",
+        "type": "boolean",
+        "default": false
+      },
+      "unlockResetSeconds": {
+        "title": "Segundos hasta mostrar la puerta cerrada otra vez",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 60
+      },
+      "answerOnStream": {
+        "title": "Abrir el vídeo mientras suena = contestar la llamada",
+        "type": "boolean",
+        "default": true
+      },
+      "hangupOnStreamEnd": {
+        "title": "Cerrar el vídeo = colgar",
+        "type": "boolean",
+        "default": true
+      },
+      "twoWayAudio": {
+        "title": "Audio bidireccional (hablar)",
+        "type": "boolean",
+        "default": true
+      },
+      "talkGain": {
+        "title": "Ganancia de tu voz hacia la calle",
+        "type": "number",
+        "default": 1,
+        "minimum": 0.1,
+        "maximum": 8
+      },
       "eventMode": {
         "title": "Origen de los eventos",
         "type": "string",
         "default": "poll",
         "oneOf": [
-          { "title": "Sondeo rápido (compatible con Home Assistant)", "enum": ["poll"] },
-          { "title": "Push del agente (solo si Home Assistant ya NO usa el agente)", "enum": ["webhook"] }
+          {
+            "title": "Sondeo rápido (compatible con Home Assistant)",
+            "enum": [
+              "poll"
+            ]
+          },
+          {
+            "title": "Push del agente (solo si Home Assistant ya NO usa el agente)",
+            "enum": [
+              "webhook"
+            ]
+          }
         ]
       },
-      "pollIntervalMs": { "title": "Intervalo de sondeo (ms)", "type": "integer", "default": 300, "minimum": 150, "maximum": 5000 },
-      "webhookPort": { "title": "Puerto del webhook en Homebridge", "type": "integer", "default": 8581 },
-      "webhookHost": { "title": "IP de Homebridge para el webhook (vacío = automática)", "type": "string" },
-      "stairLight": { "title": "Interruptor de luz de escalera", "type": "boolean", "default": false },
-      "stairLightName": { "title": "Nombre de la luz de escalera", "type": "string", "default": "Luz escalera" },
-      "stairLightAddress": { "title": "Dirección de la luz de escalera (vacío = la del equipo)", "type": "string" },
-      "doorContacts": { "title": "Sensores de contacto de puerta (si la placa los informa)", "type": "boolean", "default": true },
-      "ringMotionSensor": { "title": "Sensor de movimiento que se activa al llamar (para automatizaciones)", "type": "boolean", "default": false },
+      "pollIntervalMs": {
+        "title": "Intervalo de sondeo (ms)",
+        "type": "integer",
+        "default": 300,
+        "minimum": 150,
+        "maximum": 5000
+      },
+      "webhookPort": {
+        "title": "Puerto del webhook en Homebridge",
+        "type": "integer",
+        "default": 8581
+      },
+      "webhookHost": {
+        "title": "IP de Homebridge para el webhook (vacío = automática)",
+        "type": "string"
+      },
+      "stairLight": {
+        "title": "Interruptor de luz de escalera",
+        "type": "boolean",
+        "default": false
+      },
+      "stairLightName": {
+        "title": "Nombre de la luz de escalera",
+        "type": "string",
+        "default": "Luz escalera"
+      },
+      "stairLightAddress": {
+        "title": "Dirección de la luz de escalera (vacío = la del equipo)",
+        "type": "string"
+      },
+      "doorContacts": {
+        "title": "Sensores de contacto de puerta (si la placa los informa)",
+        "type": "boolean",
+        "default": true
+      },
+      "motionSensor": {
+        "title": "Sensor de movimiento del timbre (enlazado a la cámara)",
+        "type": "boolean",
+        "default": true,
+        "description": "Marca movimiento cuando llaman al timbre y \"sin movimiento\" el resto del tiempo. Necesario para HomeKit Secure Video."
+      },
+      "motionSeconds": {
+        "title": "Segundos de movimiento tras cada pulsación",
+        "type": "integer",
+        "default": 30,
+        "minimum": 10,
+        "maximum": 300,
+        "description": "Termina antes si la llamada acaba (mínimo 10 s)."
+      },
+      "recording": {
+        "title": "HomeKit Secure Video (grabar las llamadas)",
+        "type": "boolean",
+        "default": true,
+        "description": "Requiere un hub de casa y iCloud+. La grabación se activa en la app Casa."
+      },
+      "recordingEncoder": {
+        "title": "Codificador de la grabación",
+        "type": "string",
+        "default": "libx264",
+        "oneOf": [
+          {
+            "title": "libx264 (CPU)",
+            "enum": [
+              "libx264"
+            ]
+          },
+          {
+            "title": "h264_v4l2m2m (Raspberry Pi)",
+            "enum": [
+              "h264_v4l2m2m"
+            ]
+          }
+        ]
+      },
       "videoCodec": {
         "title": "Vídeo",
         "type": "string",
         "default": "copy",
         "oneOf": [
-          { "title": "Copiar H.264 del videoportero (latencia mínima, sin CPU)", "enum": ["copy"] },
-          { "title": "Recodificar con libx264", "enum": ["libx264"] },
-          { "title": "Recodificar con h264_v4l2m2m (Raspberry Pi)", "enum": ["h264_v4l2m2m"] }
+          {
+            "title": "Copiar H.264 del videoportero (latencia mínima, sin CPU)",
+            "enum": [
+              "copy"
+            ]
+          },
+          {
+            "title": "Recodificar con libx264",
+            "enum": [
+              "libx264"
+            ]
+          },
+          {
+            "title": "Recodificar con h264_v4l2m2m (Raspberry Pi)",
+            "enum": [
+              "h264_v4l2m2m"
+            ]
+          }
         ]
       },
-      "maxBitrate": { "title": "Bitrate máximo al recodificar (kbit/s)", "type": "integer", "default": 1500 },
+      "maxBitrate": {
+        "title": "Bitrate máximo al recodificar (kbit/s)",
+        "type": "integer",
+        "default": 1500
+      },
       "audioCodec": {
         "title": "Códec de audio hacia HomeKit",
         "type": "string",
         "default": "AAC-ELD",
         "oneOf": [
-          { "title": "AAC-ELD (requiere libfdk_aac, incluido en ffmpeg-for-homebridge)", "enum": ["AAC-ELD"] },
-          { "title": "OPUS", "enum": ["OPUS"] }
+          {
+            "title": "AAC-ELD (requiere libfdk_aac, incluido en ffmpeg-for-homebridge)",
+            "enum": [
+              "AAC-ELD"
+            ]
+          },
+          {
+            "title": "OPUS",
+            "enum": [
+              "OPUS"
+            ]
+          }
         ]
       },
-      "snapshotFromStream": { "title": "Guardar una imagen cada 2 s durante el vídeo", "type": "boolean", "default": true },
-      "ringSnapshotDelayMs": { "title": "Espera antes de capturar la imagen del timbre (ms)", "type": "integer", "default": 1200 },
-      "videoProcessor": { "title": "Ruta de FFmpeg (vacío = ffmpeg-for-homebridge)", "type": "string" },
-      "debugFfmpeg": { "title": "Mostrar la salida de FFmpeg en el log", "type": "boolean", "default": false }
+      "snapshotFromStream": {
+        "title": "Guardar una imagen cada 2 s durante el vídeo",
+        "type": "boolean",
+        "default": true
+      },
+      "ringSnapshotDelayMs": {
+        "title": "Espera antes de capturar la imagen del timbre (ms)",
+        "type": "integer",
+        "default": 1200
+      },
+      "videoProcessor": {
+        "title": "Ruta de FFmpeg (vacío = ffmpeg-for-homebridge)",
+        "type": "string"
+      },
+      "debugFfmpeg": {
+        "title": "Mostrar la salida de FFmpeg en el log",
+        "type": "boolean",
+        "default": false
+      }
     }
   },
   "layout": [
-    "name", "host", "token",
-    { "type": "fieldset", "title": "Puerta y llamadas", "expandable": true, "items": ["unit", "doorName", "exposeAllUnits", "unlockResetSeconds", "answerOnStream", "hangupOnStreamEnd", "twoWayAudio", "talkGain"] },
-    { "type": "fieldset", "title": "Eventos (timbre instantáneo)", "expandable": true, "items": ["eventMode", "pollIntervalMs", "webhookPort", "webhookHost"] },
-    { "type": "fieldset", "title": "Extras", "expandable": true, "items": ["stairLight", "stairLightName", "stairLightAddress", "doorContacts", "ringMotionSensor"] },
-    { "type": "fieldset", "title": "Vídeo y audio", "expandable": true, "items": ["videoCodec", "maxBitrate", "audioCodec", "snapshotFromStream", "ringSnapshotDelayMs", "videoProcessor", "debugFfmpeg"] },
-    { "type": "fieldset", "title": "Conexión", "expandable": true, "items": ["apiPort", "rtspPort", "rtspUsername", "rtspPassword"] }
+    "name",
+    "host",
+    "token",
+    {
+      "type": "fieldset",
+      "title": "Puerta y llamadas",
+      "expandable": true,
+      "items": [
+        "unit",
+        "doorName",
+        "exposeAllUnits",
+        "unlockResetSeconds",
+        "answerOnStream",
+        "hangupOnStreamEnd",
+        "twoWayAudio",
+        "talkGain"
+      ]
+    },
+    {
+      "type": "fieldset",
+      "title": "Eventos (timbre instantáneo)",
+      "expandable": true,
+      "items": [
+        "eventMode",
+        "pollIntervalMs",
+        "webhookPort",
+        "webhookHost"
+      ]
+    },
+    {
+      "type": "fieldset",
+      "title": "Extras",
+      "expandable": true,
+      "items": [
+        "stairLight",
+        "stairLightName",
+        "stairLightAddress",
+        "doorContacts",
+        "motionSensor",
+        "motionSeconds"
+      ]
+    },
+    {
+      "type": "fieldset",
+      "title": "Vídeo y audio",
+      "expandable": true,
+      "items": [
+        "recording",
+        "recordingEncoder",
+        "videoCodec",
+        "maxBitrate",
+        "audioCodec",
+        "snapshotFromStream",
+        "ringSnapshotDelayMs",
+        "videoProcessor",
+        "debugFfmpeg"
+      ]
+    },
+    {
+      "type": "fieldset",
+      "title": "Conexión",
+      "expandable": true,
+      "items": [
+        "apiPort",
+        "rtspPort",
+        "rtspUsername",
+        "rtspPassword"
+      ]
+    }
   ]
 }

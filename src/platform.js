@@ -5,6 +5,7 @@ const path = require('path');
 const { AgentClient } = require('./agent-client');
 const { AgentEvents } = require('./events');
 const { StreamingDelegate } = require('./streaming-delegate');
+const { RecordingDelegate } = require('./recording-delegate');
 const { probeFfmpeg, delay } = require('./util');
 
 const PLUGIN_NAME = 'homebridge-bticino-c300x';
@@ -39,6 +40,13 @@ class BticinoC300XPlatform {
     this.name = this.config.name || 'Videoportero';
     this.rtspPort = Number(this.config.rtspPort) || 6554;
     this.rtspPath = this.config.rtspPath || '/doorbell';
+    this.rtspVideoPath = this.config.rtspVideoPath || '/doorbell-video';
+    // Motion sensor linked to the camera: "motion" while someone rings.
+    this.motionSensor = this.config.motionSensor !== false || Boolean(this.config.ringMotionSensor);
+    this.motionSeconds = Math.max(10, Number(this.config.motionSeconds) || 30);
+    this.recording = this.config.recording !== false;
+    this.recordingEncoder = this.config.recordingEncoder || 'libx264';
+    this.recordingTailSeconds = Number.isFinite(Number(this.config.recordingTailSeconds)) ? Number(this.config.recordingTailSeconds) : 3;
     this.ffmpegPath = this.config.videoProcessor || defaultFfmpegPath();
     this.videoCodec = this.config.videoCodec || 'copy';
     this.maxBitrate = Number(this.config.maxBitrate) || 1500;
@@ -74,6 +82,9 @@ class BticinoC300XPlatform {
       }
       if (this.delegate) {
         this.delegate.shutdown();
+      }
+      if (this.recordingDelegate) {
+        this.recordingDelegate.shutdown();
       }
     });
   }
@@ -112,6 +123,9 @@ class BticinoC300XPlatform {
       if (this.audioCodec === 'OPUS' && !this.ffmpegCaps.libopus) {
         this.log.warn('This FFmpeg has no libopus (needed for OPUS audio).');
       }
+      if (this.recording && this.recordingEncoder === 'libx264' && !this.ffmpegCaps.libx264) {
+        this.log.warn('This FFmpeg has no libx264, which HomeKit Secure Video recording needs.');
+      }
       if (this.videoCodec === 'libx264' && !this.ffmpegCaps.libx264) {
         this.log.warn('This FFmpeg has no libx264; use "videoCodec": "copy".');
       }
@@ -141,6 +155,8 @@ class BticinoC300XPlatform {
       if (this.ring && this.ring.callId === e.callId) {
         this.ring.state = 'ended';
         this.ring.endedAt = Date.now();
+        // The call is over: no motion any more, but keep at least 10 s.
+        this.scheduleMotionEnd(Math.max(0, this.ring.at + 10000 - Date.now()));
       }
     });
     this.events.on('door', (e) => this.setDoorContact(e.unit, e.open));
@@ -254,12 +270,33 @@ class BticinoC300XPlatform {
     if (this.delegate) {
       this.delegate.prefetchRingSnapshot();
     }
-    if (this.config.ringMotionSensor && this.motionService) {
-      const { Characteristic } = this.hap;
-      this.motionService.updateCharacteristic(Characteristic.MotionDetected, true);
-      clearTimeout(this.motionTimer);
-      this.motionTimer = setTimeout(() => this.motionService.updateCharacteristic(Characteristic.MotionDetected, false), 20000);
+    if (this.recordingDelegate) {
+      this.recordingDelegate.eventStarted();
     }
+    this.setMotion(true);
+    this.scheduleMotionEnd(this.motionSeconds * 1000);
+  }
+
+  setMotion(detected) {
+    if (!this.motionService) {
+      return;
+    }
+    const { Characteristic } = this.hap;
+    if (this.motionDetected !== detected) {
+      this.motionDetected = detected;
+      this.log.debug(`Motion ${detected ? 'detected' : 'cleared'}.`);
+    }
+    this.motionService.updateCharacteristic(Characteristic.MotionDetected, detected);
+  }
+
+  scheduleMotionEnd(ms) {
+    clearTimeout(this.motionTimer);
+    this.motionTimer = setTimeout(() => {
+      this.setMotion(false);
+      if (this.recordingDelegate) {
+        this.recordingDelegate.eventEnded();
+      }
+    }, ms);
   }
 
   onUnit({ callId, unit, attribution }) {
@@ -290,8 +327,26 @@ class BticinoC300XPlatform {
       .setCharacteristic(Characteristic.SerialNumber, String(device.id || this.host))
       .setCharacteristic(Characteristic.FirmwareRevision, String(device.firmware || '1.0.0').replace(/[^0-9.]/g, '') || '1.0.0');
 
+    if (this.motionSensor) {
+      // Linked to the camera: HomeKit Secure Video needs it. It shows motion
+      // only while someone is at the door (from the press of the bell).
+      this.motionService = accessory.addService(Service.MotionSensor, 'Timbre', 'ring-motion');
+      this.setConfiguredName(this.motionService, 'Timbre');
+      this.motionService.getCharacteristic(Characteristic.MotionDetected).onGet(() => Boolean(this.motionDetected));
+      this.motionDetected = false;
+    }
+    if (this.recording) {
+      if (!this.motionService) {
+        this.log.warn('HomeKit Secure Video needs the motion sensor; recording is off.');
+      } else {
+        this.recordingDelegate = new RecordingDelegate(this);
+      }
+    }
     this.delegate = new StreamingDelegate(this);
-    this.doorbellController = this.delegate.createController();
+    this.doorbellController = this.delegate.createController({
+      motionService: this.motionService,
+      recordingDelegate: this.recordingDelegate,
+    });
     accessory.configureController(this.doorbellController);
 
     // Main door: shown as the unlock button inside the doorbell's live view.
@@ -343,11 +398,6 @@ class BticinoC300XPlatform {
           }
         }
       }
-    }
-
-    if (this.config.ringMotionSensor) {
-      this.motionService = accessory.addService(Service.MotionSensor, 'Timbre', 'ring-motion');
-      this.setConfiguredName(this.motionService, 'Timbre');
     }
 
     this.api.publishExternalAccessories(PLUGIN_NAME, [accessory]);

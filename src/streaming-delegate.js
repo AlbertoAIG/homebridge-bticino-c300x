@@ -81,7 +81,7 @@ class StreamingDelegate {
     this.ringSnapshotTask = null;
   }
 
-  createController() {
+  createController({ motionService, recordingDelegate } = {}) {
     const hap = this.hap;
     const audioCodec = this.platform.audioCodec === 'OPUS'
       ? { type: hap.AudioStreamingCodecType.OPUS, samplerate: [hap.AudioStreamingSamplerate.KHZ_16, hap.AudioStreamingSamplerate.KHZ_24] }
@@ -107,6 +107,37 @@ class StreamingDelegate {
         },
       },
     };
+    if (recordingDelegate) {
+      // HomeKit Secure Video. The doorbell press (DoorbellController) and the
+      // linked motion sensor are the recording triggers.
+      options.recording = {
+        options: {
+          prebufferLength: 4000,
+          mediaContainerConfiguration: [{ type: hap.MediaContainerType.FRAGMENTED_MP4, fragmentLength: 4000 }],
+          video: {
+            type: hap.VideoCodecType.H264,
+            parameters: {
+              profiles: [hap.H264Profile.BASELINE, hap.H264Profile.MAIN, hap.H264Profile.HIGH],
+              levels: [hap.H264Level.LEVEL3_1, hap.H264Level.LEVEL3_2, hap.H264Level.LEVEL4_0],
+            },
+            resolutions: [
+              [1280, 720, 30], [1024, 768, 30], [960, 540, 30], [800, 600, 30], [640, 480, 30],
+              [640, 360, 30], [480, 360, 30], [480, 270, 30], [320, 240, 30], [320, 240, 15], [320, 180, 30],
+            ],
+          },
+          audio: {
+            codecs: [
+              { type: hap.AudioRecordingCodecType.AAC_LC, samplerate: [hap.AudioRecordingSamplerate.KHZ_16, hap.AudioRecordingSamplerate.KHZ_24, hap.AudioRecordingSamplerate.KHZ_32], audioChannels: 1 },
+              { type: hap.AudioRecordingCodecType.AAC_ELD, samplerate: [hap.AudioRecordingSamplerate.KHZ_16, hap.AudioRecordingSamplerate.KHZ_24], audioChannels: 1 },
+            ],
+          },
+        },
+        delegate: recordingDelegate,
+      };
+    }
+    if (motionService) {
+      options.sensors = { motion: motionService };
+    }
     this.controller = new hap.DoorbellController(options);
     return this.controller;
   }
@@ -279,6 +310,7 @@ class StreamingDelegate {
     session.timers = [];
     session.video = request.video;
     session.audio = request.audio;
+    session.startedAt = Date.now();
     session.lastVideoAt = Date.now();
     session.lastHomeKitAt = Date.now();
     session.failures = 0;
@@ -484,7 +516,9 @@ class StreamingDelegate {
       session.mode = 'ring';
       session.callId = ring.callId;
       this.log.info(`Live view of the ringing call${ring.unit ? ` (outdoor unit ${ring.unit})` : ''}.`);
-      await this.connectRtsp(session);
+      // Answer before the RTSP connection: while a call is unanswered the
+      // agent shares it only with video-only clients (such as the HomeKit
+      // recording); a client with audio is admitted once the answer runs.
       if (this.platform.answerOnStream && ring.state === 'ringing' && !ring.answeredByUs) {
         try {
           await this.platform.client.answer(ring.callId);
@@ -498,6 +532,8 @@ class StreamingDelegate {
       } else if (ring.answeredByUs) {
         session.answeredCallId = ring.callId;
       }
+      const talk = Boolean(session.answeredCallId) || ring.state === 'answered';
+      await this.connectRtsp(session, talk ? this.platform.rtspPath : this.platform.rtspVideoPath);
       return;
     }
     session.mode = 'view';
@@ -520,24 +556,30 @@ class StreamingDelegate {
     }
   }
 
-  async connectRtsp(session) {
+  async connectRtsp(session, path = this.platform.rtspPath) {
     if (session.stopped) {
       return;
     }
+    const videoOnly = path === this.platform.rtspVideoPath;
+    session.rtspPath = path;
     const cfg = this.platform.config;
     const rtsp = new RtspClient({
       host: this.platform.host,
       port: this.platform.rtspPort,
-      path: this.platform.rtspPath,
+      path,
       username: cfg.rtspUsername || '',
       password: cfg.rtspPassword || '',
       log: this.log,
-      wantAudio: Boolean(session.audio),
-      wantBackchannel: Boolean(session.returnFfmpeg),
+      wantAudio: Boolean(session.audio) && !videoOnly,
+      wantBackchannel: Boolean(session.returnFfmpeg) && !videoOnly,
     });
     session.videoRelay.newGeneration();
     session.audioRelay.newGeneration();
     rtsp.on('video', (packet) => {
+      if (!session.firstVideoLogged) {
+        session.firstVideoLogged = true;
+        this.log.debug(`First video from the station ${Date.now() - session.startedAt} ms after HomeKit asked.`);
+      }
       session.lastVideoAt = Date.now();
       session.videoRelay.push(packet);
     });
@@ -549,7 +591,25 @@ class StreamingDelegate {
       }
     });
     session.rtsp = rtsp;
-    await rtsp.start();
+    try {
+      await rtsp.start();
+    } catch (err) {
+      rtsp.finish();
+      if (session.rtsp === rtsp) {
+        session.rtsp = null;
+      }
+      // 453: the agent does not share the running call with a client that
+      // has audio (e.g. the call was answered elsewhere): watch it video-only.
+      if (err.status === 453 && !videoOnly && session.mode === 'ring') {
+        this.log.info(`The agent refused audio for this call (${err.refusal || 'busy'}); showing video only.`);
+        await this.connectRtsp(session, this.platform.rtspVideoPath);
+        return;
+      }
+      throw err;
+    }
+    if (videoOnly) {
+      return;
+    }
     if (session.returnFfmpeg && !rtsp.hasBackchannel) {
       this.log.warn('The agent gave this stream no talk channel (another client started the view); the visitor will not hear you.');
     }
@@ -594,8 +654,10 @@ class StreamingDelegate {
         if (session.mode === 'view' || !this.platform.activeRing()) {
           session.mode = 'view';
           await this.activateView(session);
+          await this.connectRtsp(session);
+        } else {
+          await this.connectRtsp(session, session.rtspPath);
         }
-        await this.connectRtsp(session);
       } catch (err) {
         this.log.debug(`Reconnect failed: ${err.message}`);
       } finally {
