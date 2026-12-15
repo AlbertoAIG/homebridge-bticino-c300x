@@ -46,6 +46,9 @@ class BticinoC300XPlatform {
     this.motionSeconds = Math.max(10, Number(this.config.motionSeconds) || 30);
     this.recording = this.config.recording !== false;
     this.recordingEncoder = this.config.recordingEncoder || 'libx264';
+    // A HomeKit switch that plays a ring without anyone at the door.
+    this.simulateRingSwitch = Boolean(this.config.simulateRingSwitch);
+    this.simulateSeconds = Math.min(90, Math.max(5, Number(this.config.simulateSeconds) || 20));
     this.recordingTailSeconds = Number.isFinite(Number(this.config.recordingTailSeconds)) ? Number(this.config.recordingTailSeconds) : 3;
     this.ffmpegPath = this.config.videoProcessor || defaultFfmpegPath();
     this.videoCodec = this.config.videoCodec || 'copy';
@@ -263,6 +266,13 @@ class BticinoC300XPlatform {
       this.doorbellController.ringDoorbell();
     }
     this.log.info(`Ding dong${unit ? ` (outdoor unit ${unit})` : ''}.`);
+    if (this.ring && this.ring.simulated) {
+      // Someone is really at the door: the simulation gives way.
+      this.log.info('A real ring replaces the simulated one.');
+      clearTimeout(this.simTimer);
+      this.setSimSwitch(false);
+      this.ring = null;
+    }
     if (!this.ring || this.ring.callId !== callId) {
       this.ring = { callId, pressSeq, unit, state: 'ringing', at: Date.now(), answeredByUs: false };
     } else {
@@ -390,6 +400,22 @@ class BticinoC300XPlatform {
         });
     }
 
+    if (this.simulateRingSwitch) {
+      const name = this.config.simulateRingName || 'Simular timbre';
+      const service = accessory.addService(Service.Switch, name, 'simulate-ring');
+      this.setConfiguredName(service, name);
+      this.simService = service;
+      service.getCharacteristic(Characteristic.On)
+        .onGet(() => Boolean(this.ring && this.ring.simulated && this.activeRing()))
+        .onSet((value) => {
+          if (value) {
+            this.simulateRing().catch((err) => this.log.error(`Simulated ring: ${err.message}`));
+          } else {
+            this.endSimulation('switched off');
+          }
+        });
+    }
+
     if (this.config.doorContacts !== false) {
       this.contactServices = new Map();
       for (const unit of this.units) {
@@ -471,12 +497,95 @@ class BticinoC300XPlatform {
     );
   }
 
+  // ------------------------------------------------------------ simulation
+  /**
+   * Plays a ring without anyone pressing the bell: HomeKit gets the doorbell
+   * event, the motion sensor, a snapshot and the recording, and the live
+   * view works, all from the real outdoor camera, which is switched on as an
+   * on-demand view. No call is made, so nothing is answered or hung up, and
+   * the door opens only if asked to, as usual.
+   */
+  async simulateRing() {
+    const current = this.activeRing();
+    if (current && !current.simulated) {
+      this.log.warn('A real call is running; no simulated ring.');
+      this.setSimSwitch(false);
+      return;
+    }
+    if (current) {
+      return; // already playing
+    }
+    const unit = this.preferredUnit();
+    const ring = { callId: `sim-${Date.now()}`, pressSeq: 1, unit, state: 'ringing', at: Date.now(), answeredByUs: false, simulated: true };
+    this.ring = ring;
+    this.setSimSwitch(true);
+    this.log.info(`Simulated ring (outdoor unit ${unit || 'default'}) for ${this.simulateSeconds} s: switching the camera on.`);
+    try {
+      await this.client.activateVideo({ audio: true, unit: unit || undefined });
+    } catch (err) {
+      if (unit && err.status === 409 && /unit_video_unsupported|unknown_unit/.test(err.code || '')) {
+        await this.client.activateVideo({ audio: true });
+      } else {
+        this.log.error(`Simulated ring: the camera did not start (${err.message}).`);
+        if (this.ring === ring) {
+          this.ring = null;
+        }
+        this.setSimSwitch(false);
+        return;
+      }
+    }
+    if (this.ring !== ring) {
+      return; // a real ring came in meanwhile
+    }
+    if (this.doorbellController) {
+      this.doorbellController.ringDoorbell();
+    }
+    this.log.info('Ding dong (simulated).');
+    // The recording first: it writes the picture of the simulated ring.
+    if (this.recordingDelegate) {
+      this.recordingDelegate.eventStarted();
+    }
+    if (this.delegate) {
+      this.delegate.prefetchRingSnapshot();
+    }
+    this.setMotion(true);
+    this.scheduleMotionEnd(this.motionSeconds * 1000);
+    clearTimeout(this.simTimer);
+    this.simTimer = setTimeout(() => this.endSimulation('time is up'), this.simulateSeconds * 1000);
+  }
+
+  endSimulation(reason) {
+    const ring = this.ring;
+    clearTimeout(this.simTimer);
+    this.setSimSwitch(false);
+    if (!ring || !ring.simulated || ring.state === 'ended') {
+      return;
+    }
+    ring.state = 'ended';
+    ring.endedAt = Date.now();
+    this.log.info(`Simulated ring over (${reason}).`);
+    if (this.recordingDelegate) {
+      this.recordingDelegate.callEnded();
+    }
+    this.scheduleMotionEnd(Math.max(0, ring.at + 10000 - Date.now()));
+    // A live view still open keeps the camera; it switches it off itself.
+    if (!(this.delegate && this.delegate.hasViewSessions())) {
+      this.client.stopVideo().catch((err) => this.log.debug(`Stop view: ${err.message}`));
+    }
+  }
+
+  setSimSwitch(on) {
+    if (this.simService) {
+      this.simService.updateCharacteristic(this.hap.Characteristic.On, on);
+    }
+  }
+
   // --------------------------------------------------------------- actions
   /** Opens the door of the caller during a call, else of the preferred unit. */
   async unlockMainDoor() {
     const recent = this.ring && this.ring.endedAt && Date.now() - this.ring.endedAt < 55000;
     const ring = this.activeRing() || (recent ? this.ring : null);
-    if (ring) {
+    if (ring && !ring.simulated) {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const result = await this.client.unlockUnit('current', ring.callId);

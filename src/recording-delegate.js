@@ -141,6 +141,13 @@ class EventRecording {
       '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
       'pipe:1',
     ];
+    // A simulated ring has no ring picture: the recording writes one.
+    const ring = this.platform.activeRing();
+    this.simulated = Boolean(ring && ring.simulated);
+    const snapshotFile = this.simulated && this.platform.delegate && this.platform.delegate.simSnapshotFile;
+    if (snapshotFile) {
+      args.push('-map', '0:v:0', '-vf', "fps=1,scale='min(1280,iw)':-2", '-q:v', '4', '-update', '1', '-f', 'image2', '-y', snapshotFile);
+    }
     this.log.debug(`Recording FFmpeg: ${args.join(' ')}`);
     const proc = spawn(this.platform.ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.ffmpeg = proc;
@@ -178,17 +185,25 @@ class EventRecording {
   async connect() {
     // The video-only path shares the ringing call with every other client
     // (Home Assistant, a HomeKit live view) and never answers it.
-    if (this.ended || this.stopping || !this.platform.activeRing()) {
+    if (this.ended || this.stopping) {
       return;
     }
+    if (!this.platform.activeRing()) {
+      this.finish('no call any more'); // no video will come: do not wait for the time limit
+      return;
+    }
+    // A simulated ring is an on-demand view: with no call the agent shares
+    // it only between clients that ask for the same tracks, so ask for what
+    // a live view asks for (video and audio, the audio is not used).
+    const simulated = Boolean(this.platform.activeRing().simulated);
     const rtsp = new RtspClient({
       host: this.platform.host,
       port: this.platform.rtspPort,
-      path: this.platform.rtspVideoPath,
+      path: simulated ? this.platform.rtspPath : this.platform.rtspVideoPath,
       username: this.platform.config.rtspUsername || '',
       password: this.platform.config.rtspPassword || '',
       log: this.log,
-      wantAudio: false,
+      wantAudio: simulated,
       wantBackchannel: false,
     });
     this.relay.newGeneration();

@@ -78,6 +78,8 @@ class StreamingDelegate {
     this.sessions = new Map();
     this.snapshot = null; // { buffer, at }
     this.snapshotFile = path.join(os.tmpdir(), `c300x-${crypto.randomBytes(4).toString('hex')}.jpg`);
+    // Written by the recording during a simulated ring.
+    this.simSnapshotFile = this.snapshotFile.replace(/\.jpg$/, '-sim.jpg');
     this.ringSnapshotTask = null;
   }
 
@@ -168,12 +170,20 @@ class StreamingDelegate {
       }
     }
     // 2. While the door rings: the picture of the ring.
+    const simulated = this.platform.activeRing() && this.platform.activeRing().simulated;
+    if (simulated && !this.ringSnapshotTask) {
+      const buffer = this.readFreshFile(this.simSnapshotFile, 6000);
+      if (buffer) {
+        this.snapshot = { buffer, at: Date.now() };
+        return buffer;
+      }
+    }
     if (this.ringSnapshotTask) {
       const result = await Promise.race([this.ringSnapshotTask, delay(4500).then(() => null)]);
       if (result) {
         return result;
       }
-    } else if (this.platform.activeRing() && (!this.snapshot || Date.now() - this.snapshot.at > 3000)) {
+    } else if (!simulated && this.platform.activeRing() && (!this.snapshot || Date.now() - this.snapshot.at > 3000)) {
       const buffer = await this.fetchAgentSnapshot(width).catch(() => null);
       if (buffer) {
         return buffer;
@@ -191,7 +201,22 @@ class StreamingDelegate {
     if (this.ringSnapshotTask) {
       return;
     }
+    const ring = this.platform.activeRing();
+    const simulated = Boolean(ring && ring.simulated);
+    const since = Date.now();
     const task = (async () => {
+      const rec = this.platform.recordingDelegate && this.platform.recordingDelegate.current;
+      if (simulated && rec && !rec.stopping && !rec.ended) {
+        // No ring picture without a call: the recording writes one.
+        for (let i = 0; i < 40; i++) {
+          await delay(200);
+          const buffer = this.readFreshFile(this.simSnapshotFile, Date.now() - since);
+          if (buffer) {
+            this.snapshot = { buffer, at: Date.now() };
+            return buffer;
+          }
+        }
+      }
       // The station needs a moment until the caller's video is there.
       await delay(this.platform.ringSnapshotDelayMs);
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -214,6 +239,18 @@ class StreamingDelegate {
         }
       }, 3000);
     });
+  }
+
+  readFreshFile(file, maxAgeMs) {
+    try {
+      const stat = fs.statSync(file);
+      if (stat.size > 0 && Date.now() - stat.mtimeMs <= maxAgeMs) {
+        return fs.readFileSync(file);
+      }
+    } catch (e) {
+      // not there
+    }
+    return null;
   }
 
   async fetchAgentSnapshot(width) {
@@ -512,7 +549,8 @@ class StreamingDelegate {
   // ----------------------------------------------------------------- media
   async startMedia(session) {
     const ring = this.platform.activeRing();
-    if (ring) {
+    // A simulated ring has no call: it is an on-demand view (below).
+    if (ring && !ring.simulated) {
       session.mode = 'ring';
       session.callId = ring.callId;
       this.log.info(`Live view of the ringing call${ring.unit ? ` (outdoor unit ${ring.unit})` : ''}.`);
@@ -539,7 +577,8 @@ class StreamingDelegate {
     session.mode = 'view';
     // A recording still holding the camera after a call would make the agent
     // refuse this view (it shares an on-demand view only between alike clients).
-    if (this.platform.recordingDelegate && this.platform.recordingDelegate.releaseCamera('live view')) {
+    // The recording of a simulated ring asks for the same tracks and is shared.
+    if (!ring && this.platform.recordingDelegate && this.platform.recordingDelegate.releaseCamera('live view')) {
       this.log.debug('The recording let go of the camera for the live view.');
       await delay(300);
     }
@@ -749,11 +788,16 @@ class StreamingDelegate {
     })();
   }
 
+  hasViewSessions() {
+    return [...this.sessions.values()].some((s) => s.mode === 'view' && !s.stopped);
+  }
+
   shutdown() {
     for (const id of [...this.sessions.keys()]) {
       this.stopStream(id);
     }
     try { fs.unlinkSync(this.snapshotFile); } catch (e) { /* ignore */ }
+    try { fs.unlinkSync(this.simSnapshotFile); } catch (e) { /* ignore */ }
   }
 }
 

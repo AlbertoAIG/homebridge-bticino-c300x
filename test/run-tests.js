@@ -145,6 +145,8 @@ async function main() {
     unlockResetSeconds: 1,
     motionSeconds: 10,
     recordingTailSeconds: 1,
+    simulateRingSwitch: true,
+    simulateSeconds: 16,
   }, api);
   await platform.start();
   const accessory = published[0];
@@ -429,6 +431,52 @@ async function main() {
     } finally {
       rd.callEnded = callEnded;
     }
+  });
+
+  await test('the "Simular timbre" switch plays a ring with the real camera and makes no call', async () => {
+    const sim = accessory.services.find((s) => s.UUID === hap.Service.Switch.UUID && s.subtype === 'simulate-ring');
+    const motion = accessory.services.find((s) => s.UUID === hap.Service.MotionSensor.UUID);
+    const rd = platform.recordingDelegate;
+    assert.ok(sim, 'no simulate switch');
+    await waitFor(() => motion.getCharacteristic(hap.Characteristic.MotionDetected).value === false, 15000, 'no motion');
+    await waitFor(() => recorderClients() === 0 && !platform.activeRing(), 5000, 'idle');
+    mock.requests = [];
+    mock.refusals = [];
+    const rtspUris = [];
+    const onRtsp = (e) => rtspUris.push(e.uri);
+    mock.on('rtsp', onRtsp);
+    const ringsBefore = rings;
+    const t0 = Date.now();
+    await sim.getCharacteristic(hap.Characteristic.On).handleSetRequest(true);
+    await waitFor(() => rings === ringsBefore + 1, 3000, 'doorbell event');
+    const activate = mock.requests.find((r) => r.url === '/api/v1/video/doorbell/actions/activate');
+    assert.ok(activate && activate.body.unit === '21', `camera not switched on: ${JSON.stringify(activate)}`);
+    assert.strictEqual(motion.getCharacteristic(hap.Characteristic.MotionDetected).value, true);
+    assert.strictEqual(await sim.getCharacteristic(hap.Characteristic.On).handleGetRequest(), true);
+    // The home hub asks for the recording.
+    const packets = [];
+    const reader = (async () => {
+      for await (const p of rd.handleRecordingStreamRequest(2)) packets.push(p);
+    })();
+    // The doorbell notification asks for a picture.
+    const jpeg = await platform.delegate.getSnapshot({ width: 640 });
+    const snapshotMs = Date.now() - t0;
+    assert.ok(jpeg[0] === 0xff && jpeg[1] === 0xd8, 'snapshot is not a JPEG');
+    assert.ok(!mock.requests.some((r) => /snapshot/.test(r.url)), 'the picture should come from the recording');
+    // Live view during the simulated ring: on demand, shared with the recording.
+    await runStream('simulated ring', false);
+    assert.deepStrictEqual(mock.refusals, [], 'the agent refused a client');
+    assert.ok(!mock.requests.some((r) => /\/calls\//.test(r.url)), 'a call was answered or hung up');
+    assert.ok(!mock.requests.some((r) => r.url === '/api/v1/video/doorbell/actions/stop'), 'camera switched off during the simulation');
+    await waitFor(() => !platform.activeRing(), 20000, 'end of the simulation');
+    await reader;
+    mock.removeListener('rtsp', onRtsp);
+    await waitFor(() => mock.requests.some((r) => r.url === '/api/v1/video/doorbell/actions/stop'), 3000, 'camera off');
+    assert.strictEqual(sim.getCharacteristic(hap.Characteristic.On).value, false);
+    assert.ok(!rtspUris.some((u) => u.includes('/doorbell-video')), JSON.stringify(rtspUris));
+    assert.ok(packets.length >= 2 && packets[0].data.toString('ascii', 4, 8) === 'ftyp' && packets[packets.length - 1].isLast, `packets: ${packets.length}`);
+    const kib = Math.round(packets.reduce((a, p) => a + p.data.length, 0) / 1024);
+    console.log(`       simulated ring: snapshot after ${snapshotMs} ms (${Math.round(jpeg.length / 1024)} KiB), clip ${packets.length} packets ${kib} KiB, over after ${Math.round((Date.now() - t0) / 1000)} s`);
   });
 
   platform.recordingDelegate.shutdown();

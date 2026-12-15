@@ -52,8 +52,8 @@ sed -n '/"rtsp"/,/}/p' /home/bticino/cfg/extra/c300x-native-agent/config.json
 Desde la carpeta del plugin (o el `.tgz` generado con `npm pack`):
 
 ```sh
-sudo npm install -g ./homebridge-bticino-c300x-0.2.1.tgz
-# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.2.1.tgz
+sudo npm install -g ./homebridge-bticino-c300x-0.3.0.tgz
+# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.3.0.tgz
 ```
 
 ## 3. Configuración mínima
@@ -185,6 +185,32 @@ agente solo comparte el vídeo con clientes sin audio (como la grabación).
 Con `"answerOnStream": false` el directo durante la llamada es solo vídeo y
 no la contesta.
 
+## Probar sin pulsar el timbre de la calle
+
+Con `"simulateRingSwitch": true` aparece en el accesorio un interruptor
+**"Simular timbre"**. Al encenderlo:
+
+1. el plugin **enciende la cámara de la placa** como una vista a demanda
+   (la misma que usa el directo fuera de una llamada);
+2. HomeKit recibe el **aviso de timbre** con su foto, real, de la cámara;
+3. el sensor de movimiento pasa a "movimiento" y, si tienes HomeKit Secure
+   Video activo, se **graba el clip**;
+4. puedes abrir el **directo con audio** desde el aviso;
+5. a los `simulateSeconds` (20 s por defecto) termina sola. También puedes
+   apagar el interruptor para acabarla antes.
+
+Lo que la prueba **no** hace:
+
+- No hay llamada. El monitor de casa no suena y no se contesta ni se cuelga
+  nada.
+- Abrir la puerta funciona como siempre y **abre de verdad**.
+- Si hablas desde el directo, se oye en la placa de la calle, como en
+  cualquier vista a demanda.
+
+El aviso de timbre llega a todas las personas de la casa que lo tengan
+activado. Si alguien llama de verdad durante la prueba, la llamada real
+tiene prioridad y la prueba se cancela.
+
 ## Opciones
 
 | Opción | Por defecto | Descripción |
@@ -203,6 +229,9 @@ no la contesta.
 | `doorContacts` | true | Sensor de contacto si la placa informa de la puerta |
 | `motionSensor` | true | Sensor de movimiento del timbre enlazado a la cámara |
 | `motionSeconds` | 30 | Segundos de "movimiento" tras cada pulsación |
+| `simulateRingSwitch` | false | Interruptor "Simular timbre" para probar sin pulsar la placa |
+| `simulateRingName` | Simular timbre | Nombre de ese interruptor |
+| `simulateSeconds` | 20 | Duración de la llamada de prueba (5–90 s) |
 | `recording` | true | HomeKit Secure Video |
 | `recordingEncoder` | `libx264` | `libx264` o `h264_v4l2m2m` |
 | `videoCodec` | `copy` | `copy`, `libx264` o `h264_v4l2m2m` |

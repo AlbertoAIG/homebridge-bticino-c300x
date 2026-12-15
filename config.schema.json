@@ -156,6 +156,30 @@
         "maximum": 300,
         "description": "Termina antes si la llamada acaba (mínimo 10 s)."
       },
+      "simulateRingSwitch": {
+        "title": "Interruptor \"Simular timbre\" (para pruebas)",
+        "type": "boolean",
+        "default": false,
+        "description": "Añade un interruptor que hace una llamada de prueba sin pulsar el timbre de la calle: aviso de timbre en HomeKit, sensor de movimiento, foto, grabación y directo con la cámara real. No se hace ninguna llamada: no suena el monitor ni se contesta nada."
+      },
+      "simulateRingName": {
+        "title": "Nombre del interruptor de prueba",
+        "type": "string",
+        "placeholder": "Simular timbre",
+        "condition": {
+          "functionBody": "return model.simulateRingSwitch === true;"
+        }
+      },
+      "simulateSeconds": {
+        "title": "Duración de la llamada de prueba (s)",
+        "type": "integer",
+        "default": 20,
+        "minimum": 5,
+        "maximum": 90,
+        "condition": {
+          "functionBody": "return model.simulateRingSwitch === true;"
+        }
+      },
       "recording": {
         "title": "HomeKit Secure Video (grabar las llamadas)",
         "type": "boolean",
@@ -291,7 +315,10 @@
         "stairLightAddress",
         "doorContacts",
         "motionSensor",
-        "motionSeconds"
+        "motionSeconds",
+        "simulateRingSwitch",
+        "simulateRingName",
+        "simulateSeconds"
       ]
     },
     {
