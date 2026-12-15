@@ -1,7 +1,7 @@
 {
   "name": "homebridge-bticino-c300x",
   "displayName": "BTicino Classe 300X",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "BTicino Classe 300X video door entry in HomeKit through the local native agent of ha-bticino-c300x: instant doorbell, live video, two-way audio, door unlock.",
   "main": "src/index.js",
   "license": "Apache-2.0",

@@ -542,11 +542,18 @@ class BticinoC300XPlatform {
     }
     this.log.info('Ding dong (simulated).');
     // The recording first: it writes the picture of the simulated ring.
-    if (this.recordingDelegate) {
-      this.recordingDelegate.eventStarted();
-    }
+    const recording = this.recordingDelegate ? this.recordingDelegate.eventStarted() : null;
     if (this.delegate) {
       this.delegate.prefetchRingSnapshot();
+    }
+    // The camera of an on-demand view takes a moment to start. "Motion" makes
+    // the home hub ask for the recording, and it gives up when no video comes
+    // within 5 s: so tell it once the video is there (at most 4 s later).
+    if (recording) {
+      await recording.waitForInit(4000);
+      if (this.ring !== ring || ring.state === 'ended') {
+        return;
+      }
     }
     this.setMotion(true);
     this.scheduleMotionEnd(this.motionSeconds * 1000);

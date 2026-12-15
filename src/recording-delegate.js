@@ -135,10 +135,13 @@ class EventRecording {
       '-pix_fmt', 'yuv420p', '-r', String(Math.min(fps || 25, 25)),
       '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
       '-b:v', `${bitrate}k`, '-maxrate', `${bitrate}k`, '-bufsize', `${bitrate * 2}k`,
-      '-force_key_frames', `expr:gte(t,n_forced*${keyframeSeconds})`,
+      // Keyframes at 0, K/2, 3K/2, 5K/2...: the first fragment is half as long,
+      // so the first video reaches HomeKit well within its 5 s limit.
+      '-force_key_frames', `expr:gte(t,if(eq(n_forced,0),0,n_forced*${keyframeSeconds}-${keyframeSeconds / 2}))`,
       '-c:a', 'libfdk_aac', '-profile:a', eld ? 'aac_eld' : 'aac_low',
       '-ar', String(sampleRate), '-b:a', `${audioBitrate}k`, '-ac', '1',
-      '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+      '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof+skip_sidx+skip_trailer',
+      '-flush_packets', '1',
       'pipe:1',
     ];
     // A simulated ring has no ring picture: the recording writes one.
@@ -168,7 +171,8 @@ class EventRecording {
       }
     });
     proc.on('error', (err) => this.log.error(`Recording FFmpeg: ${err.message}`));
-    proc.on('exit', (code) => {
+    // 'close': after the last output was read, so no finished fragment is lost.
+    proc.on('close', (code) => {
       if (code && code !== 255 && tail.trim()) {
         this.log.warn(`[ffmpeg recording] ${tail.trim().split('\n').slice(-2).join(' | ')}`);
       }
@@ -239,13 +243,18 @@ class EventRecording {
       rtsp.removeAllListeners('video');
       rtsp.stop();
     }
-    if (this.ffmpeg && this.ffmpeg.exitCode === null) {
-      this.ffmpeg.kill('SIGINT'); // lets FFmpeg write the last fragment
+    // With RTP input FFmpeg does not end on SIGINT or SIGTERM (it would go on
+    // encoding), and HomeKit allows only 5 s between packets: so the piece
+    // after the last finished fragment (under 4 s, often after the call) is
+    // given up and FFmpeg is stopped at once, which ends the stream.
+    const proc = this.ffmpeg;
+    if (proc && proc.exitCode === null) {
+      proc.kill('SIGINT');
       setTimeout(() => {
-        if (this.ffmpeg.exitCode === null) {
-          this.ffmpeg.kill('SIGKILL');
+        if (proc.exitCode === null) {
+          proc.kill('SIGKILL');
         }
-      }, 5000);
+      }, 500);
     }
   }
 
@@ -259,38 +268,92 @@ class EventRecording {
   }
 
   /** Yields the init segment and every fragment; the last one carries isLast. */
+  /** Resolves when FFmpeg has the video's header (or gave up), at most after ms. */
+  async waitForInit(ms) {
+    const until = Date.now() + ms;
+    while (!this.init && !this.ended && Date.now() < until) {
+      await this.waitForChange(Math.max(1, Math.min(250, until - Date.now())));
+    }
+    return Boolean(this.init);
+  }
+
   async *read(signal) {
+    // HomeKit gives up on a recording when more than 5 s pass without data,
+    // and then keeps nothing. So every fragment goes out the moment FFmpeg
+    // has finished it, and if nothing comes for HOMEKIT_WAIT_MS the stream is
+    // ended cleanly (a one-byte end packet, which HomeKit accepts), which
+    // keeps the clip HomeKit already has.
+    let lastSent = Date.now();
+    const waitUntil = async (deadline) => {
+      await this.waitForChange(Math.max(1, Math.min(1000, deadline - Date.now())));
+    };
     while (!this.init && !this.ended) {
       if (signal && signal.aborted) {
         return;
       }
-      await this.waitForChange(1000);
+      if (Date.now() - lastSent >= HOMEKIT_WAIT_MS) {
+        this.log.warn('Recording: no video from the station in time for HomeKit.');
+        yield { data: END_OF_STREAM, isLast: true };
+        return;
+      }
+      await waitUntil(lastSent + HOMEKIT_WAIT_MS);
     }
     if (!this.init) {
       throw new Error('the recording produced no video');
     }
     yield { data: this.init, isLast: false };
+    lastSent = Date.now();
+    this.sent = { packets: 1, bytes: this.init.length };
     let index = 0;
     for (;;) {
       if (signal && signal.aborted) {
         return;
       }
-      // Hold one fragment back until we know whether another one follows.
-      if (index + 1 < this.fragments.length) {
-        yield { data: this.fragments[index], isLast: false };
-        index++;
+      if (index < this.fragments.length) {
+        const fragment = this.fragments[index++];
+        this.sent.packets++;
+        this.sent.bytes += fragment.length;
+        yield { data: fragment, isLast: false };
+        lastSent = Date.now();
         continue;
       }
       if (this.ended) {
-        if (index < this.fragments.length) {
-          yield { data: this.fragments[index], isLast: true };
-        }
+        yield { data: END_OF_STREAM, isLast: true };
         return;
       }
-      await this.waitForChange(1000);
+      if (Date.now() - lastSent >= HOMEKIT_WAIT_MS) {
+        // The end of a call (FFmpeg still writing the last piece) or the
+        // station's video stalled: end here rather than let HomeKit time out.
+        if (!this.stopping) {
+          this.log.debug('Recording: the video stalled; ending the clip for HomeKit.');
+          this.finish('video stalled');
+        }
+        yield { data: END_OF_STREAM, isLast: true };
+        return;
+      }
+      await waitUntil(lastSent + HOMEKIT_WAIT_MS);
     }
   }
+
 }
+
+const END_OF_STREAM = Buffer.alloc(1);
+// HomeKit allows 5 s between two packets of a recording; stay below it.
+const HOMEKIT_WAIT_MS = 4500;
+
+// Why HomeKit closed a recording stream (HDSProtocolSpecificErrorReason).
+const CLOSE_REASONS = {
+  0: 'normal end',
+  1: 'not allowed (recording off for this mode in the Home app?)',
+  2: 'busy',
+  3: 'cancelled',
+  4: 'unsupported',
+  5: 'unexpected failure',
+  6: 'timeout: the video came too slowly',
+  7: 'bad data: HomeKit could not use the video',
+  8: 'protocol error',
+  9: 'invalid configuration',
+};
 
 function samplerateHz(value) {
   // AudioRecordingSamplerate: 0=8k 1=16k 2=24k 3=32k 4=44.1k 5=48k
@@ -395,12 +458,10 @@ class RecordingDelegate {
       throw new Error('no doorbell event to record');
     }
     this.log.info('HomeKit is recording the doorbell event.');
+    recording.requestedAt = Date.now();
     this.streams.set(streamId, recording);
-    try {
-      yield* recording.read(signal);
-    } finally {
-      this.streams.delete(streamId);
-    }
+    // Kept until HomeKit closes or acknowledges the stream, for the log line.
+    yield* recording.read(signal);
   }
 
   acknowledgeStream(streamId) {
@@ -408,10 +469,16 @@ class RecordingDelegate {
   }
 
   closeRecordingStream(streamId, reason) {
-    if (reason !== undefined && reason !== 0) {
-      this.log.debug(`HomeKit closed recording stream ${streamId} (reason ${reason}).`);
-    }
+    const recording = this.streams.get(streamId);
     this.streams.delete(streamId);
+    const sent = recording && recording.sent
+      ? `${recording.sent.packets} packets, ${Math.round(recording.sent.bytes / 1024)} KiB in ${Math.round((Date.now() - recording.requestedAt) / 1000)} s`
+      : 'no video sent';
+    if (reason === undefined || reason === 0) {
+      this.log.info(`HomeKit finished the recording (${sent}).`);
+    } else {
+      this.log.warn(`HomeKit stopped the recording: ${CLOSE_REASONS[reason] || `reason ${reason}`} (${sent}).`);
+    }
   }
 
   shutdown() {
