@@ -155,6 +155,11 @@ class BticinoC300XPlatform {
       if (this.ring && this.ring.callId === e.callId) {
         this.ring.state = 'ended';
         this.ring.endedAt = Date.now();
+        // The motion sensor stays on a little longer, but the recording lets
+        // go of the camera right away so that no view is kept out.
+        if (this.recordingDelegate) {
+          this.recordingDelegate.callEnded();
+        }
         // The call is over: no motion any more, but keep at least 10 s.
         this.scheduleMotionEnd(Math.max(0, this.ring.at + 10000 - Date.now()));
       }

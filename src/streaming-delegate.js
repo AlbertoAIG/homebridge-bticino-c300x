@@ -537,6 +537,12 @@ class StreamingDelegate {
       return;
     }
     session.mode = 'view';
+    // A recording still holding the camera after a call would make the agent
+    // refuse this view (it shares an on-demand view only between alike clients).
+    if (this.platform.recordingDelegate && this.platform.recordingDelegate.releaseCamera('live view')) {
+      this.log.debug('The recording let go of the camera for the live view.');
+      await delay(300);
+    }
     await this.activateView(session);
     await this.connectRtsp(session);
   }
@@ -604,6 +610,18 @@ class StreamingDelegate {
         this.log.info(`The agent refused audio for this call (${err.refusal || 'busy'}); showing video only.`);
         await this.connectRtsp(session, this.platform.rtspVideoPath);
         return;
+      }
+      // 453 on an on-demand view: something else holds the view with other
+      // tracks. If it is our own recording, release it and try once more.
+      if (err.status === 453 && session.mode === 'view' && !session.retried453) {
+        const rec = this.platform.recordingDelegate;
+        if (rec && rec.releaseCamera('live view')) {
+          session.retried453 = true;
+          this.log.info('A recording held the camera; it was released for the live view.');
+          await delay(500);
+          await this.connectRtsp(session, path);
+          return;
+        }
       }
       throw err;
     }

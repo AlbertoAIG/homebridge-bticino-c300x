@@ -235,6 +235,15 @@ class MockAgent extends EventEmitter {
           return undefined;
         }
       }
+      // No call: the agent shares the on-demand view only between clients
+      // that ask for the same thing (rtsp_client_slots_compatible), so a
+      // leftover video-only client keeps a view with audio out.
+      if (others.length && !ring && others.some((c) => c.path !== client.path)) {
+        this.refusals.push(uri);
+        client.socket.write(`RTSP/1.0 453 Not Enough Bandwidth\r\nCSeq: ${cseq}\r\nX-C300X-Refusal: incompatible_path\r\n\r\n`);
+        client.path = null;
+        return undefined;
+      }
       return reply(200, `Content-Type: application/sdp\r\nContent-Base: ${uri}/\r\n`, videoOnly ? SDP_VIDEO : SDP);
     }
     if (method === 'SETUP') {

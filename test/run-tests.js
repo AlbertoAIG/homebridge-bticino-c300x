@@ -391,6 +391,46 @@ async function main() {
     await delay(500);
   });
 
+  const recorderClients = () => [...mock.rtspState.values()].filter((c) => c.path === 'video').length;
+
+  await test('when the call ends the recording lets go of the camera at once and a live view gets in', async () => {
+    const rd = platform.recordingDelegate;
+    mock.refusals = [];
+    mock.ring('call-5', '21');
+    await waitFor(() => platform.ring && platform.ring.callId === 'call-5', 2000, 'ring 5');
+    await waitFor(() => recorderClients() === 1, 4000, 'recorder connected');
+    await delay(1500);
+    mock.endCall('call-5');
+    const endedAt = Date.now();
+    await waitFor(() => recorderClients() === 0, 2000, 'recorder released');
+    console.log(`       recorder released ${Date.now() - endedAt} ms after the end of the call (motion still ${platform.motionDetected})`);
+    assert.ok(platform.motionDetected, 'motion should still be on (10 s minimum)');
+    mock.requests = [];
+    await runStream('on demand after a ring', false);
+    assert.deepStrictEqual(mock.refusals, [], 'the agent refused the live view');
+    await waitFor(() => rd.current && rd.current.ended, 8000, 'recording finished');
+  });
+
+  await test('a recording still on the camera is released for an on-demand live view', async () => {
+    const rd = platform.recordingDelegate;
+    const callEnded = rd.callEnded;
+    rd.callEnded = () => undefined; // as if the end of the call had been missed
+    try {
+      mock.refusals = [];
+      mock.ring('call-6', '21');
+      await waitFor(() => platform.ring && platform.ring.callId === 'call-6', 2000, 'ring 6');
+      await waitFor(() => recorderClients() === 1, 4000, 'recorder connected');
+      mock.endCall('call-6');
+      await waitFor(() => platform.ring.state === 'ended', 2000, 'end seen');
+      assert.strictEqual(recorderClients(), 1, 'the recorder should still be connected here');
+      // The agent itself would refuse a view with audio next to it.
+      await runStream('on demand next to a recording', false);
+      assert.deepStrictEqual(mock.refusals, [], 'the agent refused the live view');
+    } finally {
+      rd.callEnded = callEnded;
+    }
+  });
+
   platform.recordingDelegate.shutdown();
   platform.events.stop();
   platform.delegate.shutdown();

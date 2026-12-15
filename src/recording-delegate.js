@@ -215,6 +215,7 @@ class EventRecording {
       return;
     }
     this.stopping = true;
+    this.stoppedAt = Date.now();
     this.log.debug(`Recording ends (${reason}).`);
     clearTimeout(this.maxTimer);
     const rtsp = this.rtsp;
@@ -338,6 +339,36 @@ class RecordingDelegate {
       const recording = this.current;
       setTimeout(() => recording.finish('event over'), this.platform.recordingTailSeconds * 1000);
     }
+  }
+
+  /**
+   * The call is over: the station sends no more video, so end the clip now.
+   * Above all this lets go of the agent's RTSP stream at once: with no call
+   * running the agent shares its view only between clients that ask for the
+   * same tracks, and a video-only recorder left connected would keep out a
+   * live view with audio (HomeKit's or Home Assistant's) with a 453.
+   */
+  callEnded() {
+    if (this.current && !this.current.stopping && !this.current.ended) {
+      this.current.finish('call ended');
+    }
+  }
+
+  /** Give the camera to a live view: true if a recording had to let go of it. */
+  releaseCamera(reason) {
+    const recording = this.current;
+    if (!recording) {
+      return false;
+    }
+    if (recording.stopping || recording.ended) {
+      // Its TEARDOWN may still be on its way: worth one more try.
+      return Date.now() - (recording.stoppedAt || 0) < 2000;
+    }
+    if (!recording.rtsp) {
+      return false;
+    }
+    recording.finish(reason);
+    return true;
   }
 
   async *handleRecordingStreamRequest(streamId, signal) {

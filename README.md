@@ -52,8 +52,8 @@ sed -n '/"rtsp"/,/}/p' /home/bticino/cfg/extra/c300x-native-agent/config.json
 Desde la carpeta del plugin (o el `.tgz` generado con `npm pack`):
 
 ```sh
-sudo npm install -g ./homebridge-bticino-c300x-0.2.0.tgz
-# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.2.0.tgz
+sudo npm install -g ./homebridge-bticino-c300x-0.2.1.tgz
+# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.2.1.tgz
 ```
 
 ## 3. Configuración mínima
@@ -162,6 +162,22 @@ Limitaciones de la grabación:
   `"recordingEncoder": "h264_v4l2m2m"`.
 - Si después de actualizar no aparece la opción de grabación, quita el
   accesorio de la app Casa y vuelve a añadirlo.
+
+**La grabación nunca deja la cámara bloqueada.** El sensor de movimiento es
+solo un aviso para HomeKit y no ocupa la cámara. La grabación sí ocupa la
+conexión de vídeo, pero solo mientras dura la llamada:
+
+- **Durante la llamada** el directo de HomeKit y el de Home Assistant
+  comparten el vídeo con la grabación.
+- **Cuando la llamada termina**, la grabación suelta la conexión en
+  milisegundos, aunque el sensor siga unos segundos en "movimiento".
+- **Si aun así la grabación siguiera conectada**, al abrir el directo se
+  corta la grabación y la cámara pasa al directo. Esto podría pasar, por
+  ejemplo, si el aviso de fin de llamada se perdiera.
+
+Esto importa porque, sin llamada en curso, el agente solo deja compartir el
+vídeo entre clientes iguales. Una grabación solo de vídeo que se quedara
+conectada haría que rechazara un directo con audio (RTSP 453).
 
 Al abrir el directo mientras suena, el plugin ahora **contesta primero y
 luego se conecta** al audio. Mientras la llamada no está contestada, el
