@@ -1,0 +1,32 @@
+# On every push to main: run the tests, then publish a GitHub release (tag,
+# notes and the npm package) for each version that has none yet.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm test
+      - run: bash .github/scripts/release.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

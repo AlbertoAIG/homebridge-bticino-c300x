@@ -1,0 +1,8 @@
+# Versions published from older commits: "version full-commit-id".
+# New versions need no line here: a push to main whose package.json carries a
+# version without a release publishes it from that commit.
+0.1.0 3a58b9b460fd1a0243c89e0c880b1cadb3b14924
+0.2.0 fc30d2b705ded181f7edc6c56e4439dd5efd5a11
+0.2.1 96e751145f633a41f2c62425fa405136712cc207
+0.3.0 52fde837be997020f1841369488b5d58d85ee2d8
+0.3.1 d21089650aad4775577250f36d8a6bb54114941f

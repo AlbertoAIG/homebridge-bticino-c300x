@@ -283,6 +283,18 @@ misma conexión, que es lo que el agente exige para el talkback.
   - `HomeKit stopped the recording: …`: dice por qué lo cortó el hub (por
     ejemplo, *timeout* o *bad data*). Abre una incidencia con esa línea.
 
+## Versiones y releases
+
+Cada versión se publica sola en
+[Releases](https://github.com/AlbertoAIG/homebridge-bticino-c300x/releases),
+con su `.tgz` listo para instalar. Al subir a `main` un `package.json` con un
+número de versión nuevo, GitHub Actions (`.github/workflows/release.yml`)
+pasa las pruebas, crea la etiqueta `vX.Y.Z` y la release, y adjunta el
+paquete. Las versiones anteriores están en `.github/release-history`.
+
+Para instalar una versión desde GitHub:
+`npm install -g https://github.com/AlbertoAIG/homebridge-bticino-c300x/releases/download/v0.3.1/homebridge-bticino-c300x-0.3.1.tgz`
+
 ## Pruebas
 
 `npm test` arranca un agente simulado (API + RTSP con vídeo y audio de prueba)
