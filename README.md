@@ -52,8 +52,8 @@ sed -n '/"rtsp"/,/}/p' /home/bticino/cfg/extra/c300x-native-agent/config.json
 Desde la carpeta del plugin (o el `.tgz` generado con `npm pack`):
 
 ```sh
-sudo npm install -g ./homebridge-bticino-c300x-0.3.1.tgz
-# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.3.1.tgz
+sudo npm install -g ./homebridge-bticino-c300x-0.3.0.tgz
+# o, en la terminal de Homebridge UI:  npm install /ruta/homebridge-bticino-c300x-0.3.0.tgz
 ```
 
 ## 3. Configuración mínima
@@ -162,10 +162,6 @@ Limitaciones de la grabación:
   `"recordingEncoder": "h264_v4l2m2m"`.
 - Si después de actualizar no aparece la opción de grabación, quita el
   accesorio de la app Casa y vuelve a añadirlo.
-- **El clip termina con la llamada.** Los últimos segundos (menos de 4) se
-  pierden. HomeKit descarta toda la grabación si pasan más de 5 s sin
-  recibir datos, así que el plugin entrega cada fragmento en cuanto está
-  listo y cierra el clip sin esperar al último trozo.
 
 **La grabación nunca deja la cámara bloqueada.** El sensor de movimiento es
 solo un aviso para HomeKit y no ocupa la cámara. La grabación sí ocupa la
@@ -273,15 +269,6 @@ misma conexión, que es lo que el agente exige para el talkback.
   si se oye bajo.
 - **El timbre de HA dejó de funcionar** → tienes `eventMode: "webhook"`;
   vuelve a `poll`.
-- **No aparece el clip de HomeKit Secure Video** → mira el log tras la
-  llamada:
-  - `HomeKit is recording the doorbell event.`: el hub pidió el vídeo.
-  - `HomeKit finished the recording (…)`: el hub lo recibió entero. Si aun
-    así no hay clip, revisa en la app Casa qué actividad graba (con
-    "Personas", una prueba sin nadie delante no se guarda) y el modo
-    "Cuando haya alguien en casa".
-  - `HomeKit stopped the recording: …`: dice por qué lo cortó el hub (por
-    ejemplo, *timeout* o *bad data*). Abre una incidencia con esa línea.
 
 ## Versiones y releases
 
@@ -293,7 +280,7 @@ pasa las pruebas, crea la etiqueta `vX.Y.Z` y la release, y adjunta el
 paquete. Las versiones anteriores están en `.github/release-history`.
 
 Para instalar una versión desde GitHub:
-`npm install -g https://github.com/AlbertoAIG/homebridge-bticino-c300x/releases/download/v0.3.1/homebridge-bticino-c300x-0.3.1.tgz`
+`npm install -g https://github.com/AlbertoAIG/homebridge-bticino-c300x/releases/download/v0.3.0/homebridge-bticino-c300x-0.3.0.tgz`
 
 ## Pruebas
 
