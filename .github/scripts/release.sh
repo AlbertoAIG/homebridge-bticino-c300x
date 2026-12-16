@@ -12,8 +12,10 @@ HEAD_VERSION=$(node -p "require('./package.json').version")
 HEAD_COMMIT=$(git rev-parse HEAD)
 WORK=$(mktemp -d)
 cleanup() {
-  git worktree list --porcelain | sed -n 's/^worktree //p' | grep -F "$WORK/" | while read -r dir; do
-    git worktree remove --force "$dir" || true
+  # (No grep here: with nothing published it finds nothing, which must not
+  # fail the run.)
+  git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r dir; do
+    case "$dir" in "$WORK"/*) git worktree remove --force "$dir" || true ;; esac
   done
   rm -rf "${WORK:?}"
 }
